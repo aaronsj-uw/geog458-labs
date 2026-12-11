@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Building Near the Train | Seattle Housing and Light Rail</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Interactive map of new housing permitted near Seattle Link light rail stations, 2015 to 2025.">
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.css" rel="stylesheet">
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.7.0/mapbox-gl.js"></script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+:root {
+  --ink: #1f2933;
+  --muted: #5f6b7a;
+  --line: #e3e7ec;
+  --bg: #f6f7f9;
+  --accent: #0b6e99;
+  --panel-w: 400px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; font-family: 'Inter', Arial, sans-serif; color: var(--ink); }
+body { display: flex; }
+
+#panel {
+  width: var(--panel-w); height: 100vh; overflow-y: auto; background: var(--bg);
+  padding: 20px 18px 30px; border-right: 1px solid var(--line); flex-shrink: 0;
+}
+#map-wrap { position: relative; flex: 1; height: 100vh; }
+#map { position: absolute; inset: 0; }
+
+.kicker { text-transform: uppercase; letter-spacing: .08em; font-size: 11px; color: var(--accent); margin: 0 0 4px; font-weight: 600; }
+h1 { font-size: 26px; margin: 0; line-height: 1.15; }
+.subtitle { font-size: 15px; margin: 6px 0 4px; color: var(--ink); font-weight: 500; }
+.byline { font-size: 12px; color: var(--muted); margin: 0 0 10px; }
+.description { font-size: 13px; line-height: 1.5; color: #3d4752; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 6px; }
+h3 { font-size: 14px; margin: 0; }
+h4 { font-size: 12px; margin: 8px 0 4px; }
+.muted { color: var(--muted); font-weight: 400; }
+.small { font-size: 11px; }
+
+.card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-top: 12px; }
+.card p { font-size: 13px; line-height: 1.5; margin: 6px 0 0; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+.hint { color: var(--muted); font-size: 11.5px !important; }
+.hidden { display: none; }
+.pill { font-size: 11px; background: #e8f2f7; color: var(--accent); padding: 2px 8px; border-radius: 10px; white-space: nowrap; }
+
+#headline { border-left: 4px solid var(--accent); }
+#headline .big { font-size: 30px; font-weight: 700; color: var(--accent); }
+#headline-text { margin-top: 2px !important; }
+
+#steps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.step { border: 1px solid var(--line); background: #fff; border-radius: 16px; padding: 5px 10px; font-size: 12px; cursor: pointer; font-family: inherit; color: var(--ink); }
+.step:hover { border-color: var(--accent); }
+.step.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+.slider-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+#year-slider { flex: 1; accent-color: var(--accent); }
+#year-label { font-size: 12px; width: 62px; text-align: right; font-weight: 600; }
+#play { border: 1px solid var(--line); background: #fff; border-radius: 50%; width: 28px; height: 28px; cursor: pointer; font-size: 11px; }
+#play.playing { background: var(--accent); color: #fff; }
+
+select { font-family: inherit; font-size: 12px; padding: 2px 4px; }
+label { display: block; font-size: 13px; margin-top: 6px; cursor: pointer; }
+.link-btn { border: none; background: none; color: var(--accent); cursor: pointer; font-size: 12px; text-decoration: underline; font-family: inherit; }
+.about p { font-size: 11.5px !important; color: #4a5563; }
+
+#year-chart svg, #rank-chart svg { display: block; width: 100%; height: auto; }
+.axis text { font-size: 10px; fill: var(--muted); }
+.axis path, .axis line { stroke: #c9d0d8; }
+.bar { cursor: pointer; }
+.bar-label { font-size: 10px; fill: var(--ink); }
+.chart-tip { position: fixed; pointer-events: none; background: rgba(31,41,51,.94); color: #fff; font-size: 12px; padding: 6px 8px; border-radius: 4px; z-index: 20; line-height: 1.4; display: none; max-width: 240px; }
+
+.map-box { position: absolute; background: rgba(255,255,255,.95); border-radius: 8px; box-shadow: 0 1px 6px rgba(0,0,0,.18); padding: 8px 12px; z-index: 2; font-size: 12px; }
+#legend { right: 12px; bottom: 34px; width: 228px; }
+#legend h4:first-child { margin-top: 2px; }
+.leg-item { display: flex; align-items: center; gap: 6px; margin: 2px 0; cursor: pointer; user-select: none; }
+.leg-item.off { opacity: .35; }
+.swatch { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(0,0,0,.25); }
+.sq { border-radius: 2px; }
+.ramp { display: flex; }
+.ramp div { flex: 1; height: 10px; }
+.ramp-labels { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+#legend-sizes svg { display: block; }
+
+#inset { left: 12px; bottom: 34px; width: 300px; padding: 8px; }
+.inset-head h4 { margin: 0 0 6px; font-size: 11.5px; }
+#inset-map { width: 100%; height: 220px; border-radius: 4px; }
+#inset-legend { font-size: 10.5px; margin-top: 6px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+#inset-legend .leg-item { cursor: default; }
+
+#loading { position: absolute; inset: 0; background: rgba(246,247,249,.85); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 10; }
+#loading p { font-size: 14px; color: var(--muted); }
+.spinner { width: 34px; height: 34px; border: 3px solid #d5dde5; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.mapboxgl-popup-content { font-family: 'Inter', Arial, sans-serif; font-size: 12.5px; line-height: 1.45; padding: 10px 12px; }
+.mapboxgl-popup-content h4 { margin: 0 0 4px; font-size: 13px; }
+
+@media (max-width: 900px) {
+  body { flex-direction: column; }
+  #panel { width: 100%; height: auto; max-height: 50vh; order: 2; }
+  #map-wrap { height: 50vh; order: 1; }
+  #inset { display: none; }
+  #legend { width: 190px; bottom: 28px; }
+}
+#year-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 11px; margin-top: 4px; }
+#year-legend .leg-item { cursor: default; }
+  </style>
+</head>
+<body>
+  <aside id="panel">
+    <header id="title-block">
+      <p class="kicker">GEOG 458 Final Project</p>
+      <h1>Building Near the Train</h1>
+      <p class="subtitle">Is Seattle's new housing actually being built near light rail?</p>
+      <p class="byline">By Aaron Jacowitz &middot; December 2026</p>
+      <p class="description">
+        Each circle is a new residential building permit issued in Seattle from 2015 to 2025, sized by the
+        number of housing units it adds. Shaded areas are the half-mile walk zones around every Link light rail
+        station in the city, colored by how many new units per acre they received. Use the story steps, the
+        year slider, and the charts to explore where growth landed.
+      </p>
+    </header>
+
+    <section id="headline" class="card">
+      <div id="headline-stat"><span class="big">&hellip;</span></div>
+      <p id="headline-text">Loading permit data from the City of Seattle&hellip;</p>
+    </section>
+
+    <nav id="steps" aria-label="Story steps">
+      <button class="step active" data-step="0">1. The bet on transit</button>
+      <button class="step" data-step="1">2. Where the units went</button>
+      <button class="step" data-step="2">3. Station by station</button>
+      <button class="step" data-step="3">4. Room to grow</button>
+      <button class="step" data-step="4">5. What comes next</button>
+    </nav>
+    <section id="story" class="card">
+      <h2 id="story-title"></h2>
+      <p id="story-text"></p>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <h3>New units by year</h3>
+        <span id="scope-label" class="pill">All of Seattle</span>
+      </div>
+      <div id="year-chart"></div>
+      <div id="year-legend"></div>
+      <p class="hint">Hover a bar for exact counts. Click a bar to show only that year's permits on the map.</p>
+      <div class="slider-row">
+        <button id="play" aria-label="Play through years">&#9654;</button>
+        <input id="year-slider" type="range" min="2014" max="2025" step="1" value="2014" aria-label="Year filter">
+        <span id="year-label">All years</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <h3>Station areas ranked</h3>
+        <select id="rank-metric" aria-label="Ranking metric">
+          <option value="perAcre">Units per acre</option>
+          <option value="units">Total units</option>
+        </select>
+      </div>
+      <div id="rank-chart"></div>
+      <p class="hint">Hover a bar to find the station on the map. Click to zoom in and see its year-by-year trend.</p>
+    </section>
+
+    <section id="selected" class="card hidden">
+      <div class="row">
+        <h3 id="sel-name"></h3>
+        <button id="clear-sel" class="link-btn">Back to citywide</button>
+      </div>
+      <p id="sel-text"></p>
+    </section>
+
+    <section class="card">
+      <h3>Map layers</h3>
+      <label><input type="checkbox" id="tog-areas" checked> Station walk zones (half mile)</label>
+      <label><input type="checkbox" id="tog-permits" checked> New housing permits</label>
+      <label><input type="checkbox" id="tog-3d"> 3D view: extrude zones by units per acre</label>
+    </section>
+
+    <section class="card about">
+      <h3>About the data</h3>
+      <p>
+        <b>Permits:</b> City of Seattle Building Permits (data.seattle.gov, ID 76t5-zqzr), loaded live through the
+        Socrata API. New construction only, permits issued 2015 to 2025 with status Issued or Completed, counted by
+        HousingUnitsAdded.
+        <b>Stations and lines:</b> Sound Transit Link station points and alignment via Seattle GeoData, with station
+        status updated for the 2026 openings of Judkins Park and Pinehurst.
+        <b>Growth centers:</b> Centers Boundaries 2044 and the Centers and Corridors rezone area (Seattle GeoData).
+        <b>Method:</b> each station gets a half-mile (805 m) circle; where circles overlap, each permit is assigned to
+        its nearest station (Voronoi split), so no unit is counted twice. Areas are in acres and include some water
+        near the shoreline. Basemap &copy; Mapbox &copy; OpenStreetMap.
+      </p>
+    </section>
+  </aside>
+
+  <main id="map-wrap">
+    <div id="map"></div>
+
+    <div id="legend" class="map-box">
+      <h4>New housing permits</h4>
+      <div id="legend-cats"></div>
+      <div id="legend-sizes"></div>
+      <h4>Station walk zones <span class="muted">(units per acre, 2015 to 2025)</span></h4>
+      <div id="legend-ramp"></div>
+      <h4>Light rail</h4>
+      <div id="legend-stations"></div>
+      <p class="muted small">Click a category to hide or show it.</p>
+    </div>
+
+    <div id="inset" class="map-box">
+      <div class="inset-head">
+        <h4>Supplementary map: One Seattle Plan 2044 growth centers</h4>
+      </div>
+      <div id="inset-map"></div>
+      <div id="inset-legend"></div>
+    </div>
+
+    <div id="loading">
+      <div class="spinner"></div>
+      <p id="loading-text">Loading map&hellip;</p>
+    </div>
+  </main>
+
+  <script>
+// Building Near the Train
+// GEOG 458 final project, Aaron Jacowitz
+// Mapbox GL JS + D3 + Turf. Permit and planning data load live from City of Seattle APIs.
+
+mapboxgl.accessToken = 'pk.eyJ1IjoiYWFyb25zaiIsImEiOiJjbXY0ZW5na3ExMmdxMndvZnU0bmg1NzdnIn0.0oHdhrXLwPW1MDSa-Ds8xg';
+
+// ---------- configuration ----------
+const ARCGIS = 'https://services.arcgis.com/ZOyb2t4B0UYuYNYH/arcgis/rest/services/';
+const URLS = {
+  permits: 'https://data.seattle.gov/resource/76t5-zqzr.json?' + new URLSearchParams({
+    '$select': 'permitnum,latitude,longitude,issueddate,housingunitsadded,housingcategory,originaladdress1,statuscurrent',
+    '$where': "housingunitsadded > 0 AND permittypedesc = 'New' AND issueddate >= '2015-01-01' AND issueddate < '2026-01-01' " +
+              "AND statuscurrent in ('Completed','Issued','Inspections Completed','Approved to Occupy','Phase Issued') AND latitude IS NOT NULL",
+    '$limit': '50000'
+  }),
+  alignment: ARCGIS + 'Sound_Transit_Link_Light_Rail_Alignment_Simplified/FeatureServer/0/query?where=1%3D1&outFields=DESCRIPTION&outSR=4326&f=geojson',
+  centers: ARCGIS + "Centers_Boundaries_2044/FeatureServer/0/query?where=PLACE_TYPE_NAME%3C%3E'Outside%20Centers'&outFields=COMP_PLAN_NAME,PLACE_TYPE_NAME,GROSS_ACRES&outSR=4326&geometryPrecision=5&f=geojson",
+  rezone: ARCGIS + 'Centers_and_Corridors_rezone_area/FeatureServer/0/query?where=1%3D1&outFields=OBJECTID&outSR=4326&geometryPrecision=5&maxAllowableOffset=0.00004&f=geojson'
+};
+
+// Station points (copy of data/stations.geojson, inlined so the page also works when opened as a local file)
+const STATIONS = {"type":"FeatureCollection","features":[{"type":"Feature","id":0,"properties":{"sid":0,"name":"Westlake","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.33672,47.61157]}},{"type":"Feature","id":1,"properties":{"sid":1,"name":"Symphony","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.33602,47.60781]}},{"type":"Feature","id":2,"properties":{"sid":2,"name":"Pioneer Square","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.33122,47.60256]}},{"type":"Feature","id":3,"properties":{"sid":3,"name":"International District/Chinatown","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.32799,47.59836]}},{"type":"Feature","id":4,"properties":{"sid":4,"name":"Stadium","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.32717,47.59111]}},{"type":"Feature","id":5,"properties":{"sid":5,"name":"SODO","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.32739,47.58107]}},{"type":"Feature","id":6,"properties":{"sid":6,"name":"Beacon Hill","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.31153,47.57933]}},{"type":"Feature","id":7,"properties":{"sid":7,"name":"Mount Baker","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.29768,47.57655]}},{"type":"Feature","id":8,"properties":{"sid":8,"name":"Columbia City","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.29269,47.55973]}},{"type":"Feature","id":9,"properties":{"sid":9,"name":"Othello","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.28156,47.53799]}},{"type":"Feature","id":10,"properties":{"sid":10,"name":"Rainier Beach","group":"Original line (2009)","opened":2009},"geometry":{"type":"Point","coordinates":[-122.27939,47.52239]}},{"type":"Feature","id":11,"properties":{"sid":11,"name":"Capitol Hill","group":"Opened 2016-2021","opened":2016},"geometry":{"type":"Point","coordinates":[-122.32019,47.61906]}},{"type":"Feature","id":12,"properties":{"sid":12,"name":"University of Washington","group":"Opened 2016-2021","opened":2016},"geometry":{"type":"Point","coordinates":[-122.30376,47.64982]}},{"type":"Feature","id":13,"properties":{"sid":13,"name":"U District","group":"Opened 2016-2021","opened":2021},"geometry":{"type":"Point","coordinates":[-122.31413,47.6603]}},{"type":"Feature","id":14,"properties":{"sid":14,"name":"Roosevelt","group":"Opened 2016-2021","opened":2021},"geometry":{"type":"Point","coordinates":[-122.31598,47.67659]}},{"type":"Feature","id":15,"properties":{"sid":15,"name":"Northgate","group":"Opened 2016-2021","opened":2021},"geometry":{"type":"Point","coordinates":[-122.32829,47.70303]}},{"type":"Feature","id":16,"properties":{"sid":16,"name":"Judkins Park","group":"Opened 2026","opened":2026},"geometry":{"type":"Point","coordinates":[-122.30451,47.5903]}},{"type":"Feature","id":17,"properties":{"sid":17,"name":"Pinehurst (NE 130th)","group":"Opened 2026","opened":2026},"geometry":{"type":"Point","coordinates":[-122.3238,47.72404]}},{"type":"Feature","id":18,"properties":{"sid":18,"name":"Graham Street","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.28556,47.54603]}},{"type":"Feature","id":19,"properties":{"sid":19,"name":"South of CID (Dearborn)","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.32629,47.59506]}},{"type":"Feature","id":20,"properties":{"sid":20,"name":"Midtown","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.32949,47.60266]}},{"type":"Feature","id":21,"properties":{"sid":21,"name":"Denny","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.33848,47.61956]}},{"type":"Feature","id":22,"properties":{"sid":22,"name":"South Lake Union","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.34317,47.62323]}},{"type":"Feature","id":23,"properties":{"sid":23,"name":"Seattle Center","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.35544,47.62327]}},{"type":"Feature","id":24,"properties":{"sid":24,"name":"Smith Cove","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.37116,47.62878]}},{"type":"Feature","id":25,"properties":{"sid":25,"name":"Interbay","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.37983,47.64848]}},{"type":"Feature","id":26,"properties":{"sid":26,"name":"Ballard","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.3761,47.66802]}},{"type":"Feature","id":27,"properties":{"sid":27,"name":"Delridge","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.36387,47.56905]}},{"type":"Feature","id":28,"properties":{"sid":28,"name":"Avalon","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.37619,47.56453]}},{"type":"Feature","id":29,"properties":{"sid":29,"name":"Alaska Junction","group":"Planned (ST3)","opened":null},"geometry":{"type":"Point","coordinates":[-122.38425,47.56107]}}]};
+
+const YEARS = d3.range(2015, 2026);
+const RADIUS_MI = 0.5;                    // half-mile walk zone
+const SEATTLE_LAND_ACRES = 83.9 * 640;    // about 83.9 square miles of land
+const SEATTLE_BOUNDS = [[-122.445, 47.492], [-122.236, 47.738]];
+
+const CATS = [
+  { key: 'Large multifamily', color: '#7b3294' },
+  { key: 'Middle housing', color: '#e66101' },
+  { key: 'Other multifamily', color: '#1a9850' },
+  { key: 'Unclassified', color: '#8c8c8c' }
+];
+const catColor = Object.fromEntries(CATS.map(c => [c.key, c.color]));
+
+const GROUPS = {
+  'Original line (2009)':  { color: '#1f2933', bar: '#4a5563', chart: 'open' },
+  'Opened 2016-2021':      { color: '#00897b', bar: '#00897b', chart: 'open' },
+  'Opened 2026':           { color: '#f2b705', bar: '#e0a800', chart: 'new' },
+  'Planned (ST3)':         { color: '#ffffff', bar: '#9aa5b1', chart: 'planned' }
+};
+const SERIES = [
+  { key: 'open',    label: 'Near stations open by 2021', color: '#08519c' },
+  { key: 'new',     label: 'Near stations opened in 2026', color: '#f2b705' },
+  { key: 'planned', label: 'Near planned (ST3) stations', color: '#9ecae1' },
+  { key: 'rest',    label: 'Rest of Seattle', color: '#cfd6dd' }
+];
+const RAMP = ['#eff3ff', '#bdd7e7', '#6baed6', '#3182bd', '#08519c'];
+
+// ---------- app state ----------
+const state = {
+  permits: null, stations: null, areas: null, stationStats: new Map(),
+  breaks: [], year: null, selected: null, hiddenCats: new Set(), rankMetric: 'perAcre',
+  hoverArea: null, playTimer: null, step: 0
+};
+
+const fmt = d3.format(',');
+const fmt1 = d3.format(',.1f');
+const pct = d3.format('.0%');
+const $ = id => document.getElementById(id);
+const tip = d3.select('body').append('div').attr('class', 'chart-tip');
+
+// ---------- maps ----------
+const map = new mapboxgl.Map({
+  container: 'map',
+  style: 'mapbox://styles/mapbox/light-v11',
+  bounds: SEATTLE_BOUNDS,
+  fitBoundsOptions: { padding: 30 },
+  projection: 'mercator',
+  minZoom: 9.5,
+  maxZoom: 17,
+  attributionControl: true
+});
+map.addControl(new mapboxgl.NavigationControl({ visualizePitch: true }), 'top-right');
+map.addControl(new mapboxgl.FullscreenControl(), 'top-right');
+map.addControl(new mapboxgl.ScaleControl({ maxWidth: 120, unit: 'imperial' }), 'top-left');
+
+const inset = new mapboxgl.Map({
+  container: 'inset-map',
+  style: 'mapbox://styles/mapbox/light-v11',
+  bounds: SEATTLE_BOUNDS,
+  projection: 'mercator',
+  interactive: false,
+  attributionControl: false
+});
+
+// keep the supplementary map centered on the main map, zoomed out for context
+map.on('move', () => {
+  inset.jumpTo({ center: map.getCenter(), zoom: Math.min(Math.max(map.getZoom() - 1.5, 9), 11.3) });
+});
+
+function setLoading(msg) { $('loading-text').textContent = msg; }
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status + ' ' + url);
+  return r.json();
+}
+
+// ---------- data loading ----------
+async function loadPermits() {
+  const KEY = 'bnt-permits-v1';
+  try {
+    const cached = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (cached && Date.now() - cached.t < 3 * 864e5) return cached.rows;
+  } catch (e) { } // storage unavailable
+  const raw = await getJSON(URLS.permits);
+  const seen = new Set();
+  const rows = [];
+  for (const r of raw) {
+    const lat = +r.latitude, lon = +r.longitude, units = Math.round(+r.housingunitsadded);
+    const year = +String(r.issueddate).slice(0, 4);
+    const addr = (r.originaladdress1 || '').trim();
+    if (!lat || !lon || !units || !year) continue;
+    // drop exact duplicates (same address, year and unit count)
+    const k = addr + '|' + year + '|' + units + '|' + lat.toFixed(4) + '|' + lon.toFixed(4);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    rows.push([+lon.toFixed(5), +lat.toFixed(5), year, units, normCat(r.housingcategory), addr, r.statuscurrent || '', r.permitnum || '']);
+  }
+  try { localStorage.setItem(KEY, JSON.stringify({ t: Date.now(), rows })); } catch (e) { } // storage full
+  return rows;
+}
+
+function normCat(c) {
+  c = (c || '').toLowerCase();
+  if (c.includes('large')) return 'Large multifamily';
+  if (c.includes('middle')) return 'Middle housing';
+  if (c.includes('multifamily')) return 'Other multifamily';
+  return 'Unclassified';
+}
+
+// ---------- spatial analysis (Turf) ----------
+function buildStationAreas(stations) {
+  const bbox = [-122.6, 47.35, -122.0, 47.9];
+  const vor = turf.voronoi(stations, { bbox });
+  const feats = stations.features.map((s, i) => {
+    const circle = turf.circle(s.geometry.coordinates, RADIUS_MI, { steps: 64, units: 'miles' });
+    const cell = vor.features[i];
+    let poly = cell ? turf.intersect(circle, cell) : circle;
+    if (!poly) poly = circle;
+    poly.properties = { sid: s.properties.sid, name: s.properties.name, group: s.properties.group, opened: s.properties.opened };
+    poly.properties.acres = turf.area(poly) / 4046.856;
+    return poly;
+  });
+  return turf.featureCollection(feats);
+}
+
+function assignPermits(rows, stations) {
+  const pts = stations.features.map(s => ({ sid: s.properties.sid, group: s.properties.group, c: s.geometry.coordinates }));
+  const features = rows.map((r, i) => {
+    const [lon, lat, year, units, cat, addr, status, permitnum] = r;
+    let best = null, bestD = Infinity;
+    for (const p of pts) {
+      const d = turf.distance([lon, lat], p.c, { units: 'miles' });
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    const inside = bestD <= RADIUS_MI;
+    return {
+      type: 'Feature', id: i,
+      geometry: { type: 'Point', coordinates: [lon, lat] },
+      properties: {
+        units, year, cat, addr, status, permitnum,
+        sid: inside ? best.sid : -1,
+        series: inside ? GROUPS[best.group].chart : 'rest',
+        dist: +bestD.toFixed(2), near: best ? stations.features[best.sid].properties.name : ''
+      }
+    };
+  });
+  return turf.featureCollection(features);
+}
+
+function computeStats() {
+  const stats = new Map();
+  for (const a of state.areas.features) {
+    const p = a.properties;
+    stats.set(p.sid, { ...p, units: 0, permits: 0, byYear: Object.fromEntries(YEARS.map(y => [y, 0])), cats: {} });
+  }
+  for (const f of state.permits.features) {
+    const p = f.properties;
+    if (p.sid < 0) continue;
+    const s = stats.get(p.sid);
+    s.units += p.units; s.permits += 1; s.byYear[p.year] += p.units;
+    s.cats[p.cat] = (s.cats[p.cat] || 0) + p.units;
+  }
+  for (const s of stats.values()) s.perAcre = s.units / s.acres;
+  state.stationStats = stats;
+  for (const a of state.areas.features) {
+    const s = stats.get(a.properties.sid);
+    a.properties.units = s.units;
+    a.properties.perAcre = +s.perAcre.toFixed(2);
+  }
+  // class breaks: quintiles of units per acre, rounded
+  const vals = [...stats.values()].map(s => s.perAcre).sort(d3.ascending);
+  const br = [0.2, 0.4, 0.6, 0.8].map(q => +d3.quantile(vals, q).toFixed(1));
+  // step expressions need strictly increasing stops
+  for (let i = 0; i < br.length; i++) if (i === 0 ? br[i] <= 0 : br[i] <= br[i - 1]) br[i] = +((i ? br[i - 1] : 0) + 0.1).toFixed(1);
+  state.breaks = br;
+}
+
+function totals() {
+  const all = { units: 0, near: 0, nearOpen: 0, bySeriesYear: {} };
+  for (const y of YEARS) all.bySeriesYear[y] = { open: 0, new: 0, planned: 0, rest: 0 };
+  for (const f of state.permits.features) {
+    const p = f.properties;
+    all.units += p.units;
+    all.bySeriesYear[p.year][p.series] += p.units;
+    if (p.sid >= 0) all.near += p.units;
+    if (p.series === 'open') all.nearOpen += p.units;
+  }
+  all.acres = d3.sum(state.areas.features, a => a.properties.acres);
+  all.openAcres = d3.sum(state.areas.features.filter(a => GROUPS[a.properties.group].chart === 'open'), a => a.properties.acres);
+  return all;
+}
+
+// ---------- map layers ----------
+function addLayers() {
+  map.addSource('areas', { type: 'geojson', data: state.areas, promoteId: 'sid' });
+  map.addSource('stations', { type: 'geojson', data: state.stations, promoteId: 'sid' });
+  map.addSource('permits', { type: 'geojson', data: state.permits });
+
+  const rampExpr = ['step', ['get', 'perAcre'], RAMP[0],
+    state.breaks[0], RAMP[1], state.breaks[1], RAMP[2], state.breaks[2], RAMP[3], state.breaks[3], RAMP[4]];
+
+  map.addLayer({
+    id: 'areas-fill', type: 'fill', source: 'areas',
+    paint: {
+      'fill-color': rampExpr,
+      'fill-opacity': ['interpolate', ['linear'], ['zoom'],
+        10, ['case', ['boolean', ['feature-state', 'hover'], false], 0.85, 0.6],
+        14, ['case', ['boolean', ['feature-state', 'hover'], false], 0.5, 0.25]]
+    }
+  }, firstSymbolLayer());
+  map.addLayer({
+    id: 'areas-3d', type: 'fill-extrusion', source: 'areas',
+    layout: { visibility: 'none' },
+    paint: {
+      'fill-extrusion-color': rampExpr,
+      'fill-extrusion-height': ['*', ['get', 'perAcre'], 25],
+      'fill-extrusion-opacity': 0.8
+    }
+  });
+  map.addLayer({
+    id: 'areas-line', type: 'line', source: 'areas',
+    paint: {
+      'line-color': ['case', ['boolean', ['feature-state', 'selected'], false], '#d7301f', '#08519c'],
+      'line-width': ['case', ['boolean', ['feature-state', 'selected'], false], 3,
+        ['boolean', ['feature-state', 'hover'], false], 2, 0.6],
+      'line-opacity': 0.9
+    }
+  });
+  if (state.alignment) {
+    map.addSource('alignment', { type: 'geojson', data: state.alignment });
+    map.addLayer({ id: 'rail-casing', type: 'line', source: 'alignment', paint: { 'line-color': '#fff', 'line-width': 5 } });
+    map.addLayer({ id: 'rail', type: 'line', source: 'alignment', paint: { 'line-color': '#3b4652', 'line-width': 2.4 } });
+  }
+  map.addLayer({
+    id: 'permits', type: 'circle', source: 'permits',
+    layout: { 'circle-sort-key': ['-', 0, ['get', 'units']] },
+    paint: {
+      'circle-color': ['match', ['get', 'cat'], ...CATS.flatMap(c => [c.key, c.color]), '#8c8c8c'],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'],
+        10, ['+', 0.6, ['*', 0.45, ['sqrt', ['get', 'units']]]],
+        13, ['+', 1.5, ['*', 1.2, ['sqrt', ['get', 'units']]]],
+        16, ['+', 2.5, ['*', 2.6, ['sqrt', ['get', 'units']]]]],
+      'circle-opacity': ['interpolate', ['linear'], ['zoom'], 10, 0.6, 14, 0.8],
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.2, 14, 0.8]
+    }
+  });
+  map.addLayer({
+    id: 'stations', type: 'circle', source: 'stations',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 3.5, 14, 7],
+      'circle-color': ['match', ['get', 'group'], ...Object.entries(GROUPS).flatMap(([k, v]) => [k, v.color]), '#000'],
+      'circle-stroke-color': ['match', ['get', 'group'], 'Planned (ST3)', '#1f2933', '#ffffff'],
+      'circle-stroke-width': ['match', ['get', 'group'], 'Planned (ST3)', 1.6, 1.4]
+    }
+  });
+  map.addLayer({
+    id: 'station-labels', type: 'symbol', source: 'stations', minzoom: 11.3,
+    layout: {
+      'text-field': ['get', 'name'], 'text-size': 11, 'text-offset': [0, 1.1], 'text-anchor': 'top',
+      'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular']
+    },
+    paint: { 'text-color': '#1f2933', 'text-halo-color': '#fff', 'text-halo-width': 1.4 }
+  });
+}
+
+function firstSymbolLayer() {
+  const layers = map.getStyle().layers;
+  const l = layers.find(l => l.type === 'symbol');
+  return l ? l.id : undefined;
+}
+
+function addInsetLayers() {
+  const placeColors = ['match', ['get', 'PLACE_TYPE_NAME'],
+    'Regional Center', '#54278f', 'Urban Center', '#9e9ac8', 'Neighborhood Center', '#31a354',
+    'Manufacturing Industrial Center', '#bdbdbd', '#cccccc'];
+  if (state.rezone) {
+    inset.addSource('rezone', { type: 'geojson', data: state.rezone });
+    inset.addLayer({ id: 'rezone', type: 'fill', source: 'rezone', paint: { 'fill-color': '#fdae6b', 'fill-opacity': 0.55 } });
+  }
+  if (state.centers) {
+    inset.addSource('centers', { type: 'geojson', data: state.centers });
+    inset.addLayer({ id: 'centers', type: 'fill', source: 'centers', paint: { 'fill-color': placeColors, 'fill-opacity': 0.6 } });
+    inset.addLayer({ id: 'centers-line', type: 'line', source: 'centers', paint: { 'line-color': '#fff', 'line-width': 0.6 } });
+  }
+  inset.addSource('stations', { type: 'geojson', data: state.stations });
+  inset.addLayer({
+    id: 'stations', type: 'circle', source: 'stations',
+    paint: { 'circle-radius': 2.5, 'circle-color': '#1f2933', 'circle-stroke-color': '#fff', 'circle-stroke-width': 0.8 }
+  });
+  const items = [['Regional Center', '#54278f'], ['Urban Center', '#9e9ac8'], ['Neighborhood Center', '#31a354'],
+    ['Industrial Center', '#bdbdbd'], ['Phase 2 rezone area', '#fdae6b'], ['Light rail station', '#1f2933']];
+  $('inset-legend').innerHTML = items.map(([k, c], i) =>
+    `<div class="leg-item"><span class="swatch ${i < 5 ? 'sq' : ''}" style="background:${c}"></span>${k}</div>`).join('');
+}
+
+// ---------- legend ----------
+function buildLegend() {
+  $('legend-cats').innerHTML = CATS.map(c =>
+    `<div class="leg-item" data-cat="${c.key}"><span class="swatch" style="background:${c.color}"></span>${c.key}</div>`).join('');
+  document.querySelectorAll('#legend-cats .leg-item').forEach(el => {
+    el.addEventListener('click', () => {
+      const k = el.dataset.cat;
+      state.hiddenCats.has(k) ? state.hiddenCats.delete(k) : state.hiddenCats.add(k);
+      el.classList.toggle('off');
+      applyPermitFilter();
+    });
+  });
+  // proportional circle key (shown at zoom 13)
+  const sizes = [1, 20, 100, 400];
+  const r = u => 1.5 + 1.2 * Math.sqrt(u);
+  const w = 200, h = 2 * r(400) + 16;
+  let svg = `<svg width="${w}" height="${h}">`;
+  let x = 4;
+  sizes.forEach(u => {
+    const rr = r(u);
+    svg += `<circle cx="${x + rr}" cy="${h - 12 - rr}" r="${rr}" fill="none" stroke="#5f6b7a"/>`;
+    svg += `<text x="${x + rr}" y="${h - 1}" font-size="10" text-anchor="middle" fill="#5f6b7a">${u}</text>`;
+    x += 2 * rr + 10;
+  });
+  svg += '</svg>';
+  $('legend-sizes').innerHTML = svg + '<div class="muted small">Units added per permit (circle area, at neighborhood zoom)</div>';
+
+  const b = state.breaks;
+  const labels = ['0', b[0], b[1], b[2], b[3], ''];
+  $('legend-ramp').innerHTML = '<div class="ramp">' + RAMP.map(c => `<div style="background:${c}"></div>`).join('') + '</div>' +
+    '<div class="ramp-labels">' + labels.slice(0, 5).map(l => `<span>${l}</span>`).join('') + '<span>+</span></div>';
+
+  $('legend-stations').innerHTML = Object.entries(GROUPS).map(([k, v]) =>
+    `<div class="leg-item" style="cursor:default"><span class="swatch" style="background:${v.color};${k.startsWith('Planned') ? 'border:1.6px solid #1f2933' : ''}"></span>${k.replace('-', ' to ')}</div>`).join('') +
+    '<div class="leg-item" style="cursor:default"><span style="width:14px;height:3px;background:#3b4652;display:inline-block"></span>Link line in service</div>';
+}
+
+// ---------- filters ----------
+function applyPermitFilter() {
+  const f = ['all'];
+  if (state.year) f.push(['==', ['get', 'year'], state.year]);
+  if (state.hiddenCats.size) f.push(['!', ['in', ['get', 'cat'], ['literal', [...state.hiddenCats]]]]);
+  map.setFilter('permits', f.length > 1 ? f : null);
+}
+
+function setYear(y) {
+  state.year = y;
+  $('year-slider').value = y || 2014;
+  $('year-label').textContent = y ? y : 'All years';
+  applyPermitFilter();
+  drawYearChart();
+}
+
+// ---------- charts ----------
+function drawYearChart() {
+  const el = $('year-chart');
+  const W = 360, H = 170, m = { t: 8, r: 6, b: 22, l: 42 };
+  const sel = state.selected != null ? state.stationStats.get(state.selected) : null;
+  const tot = totals();
+  let data, keys;
+  if (sel) {
+    keys = ['units'];
+    data = YEARS.map(y => ({ year: y, units: sel.byYear[y] }));
+  } else {
+    keys = SERIES.map(s => s.key);
+    data = YEARS.map(y => ({ year: y, ...tot.bySeriesYear[y] }));
+  }
+  const stack = d3.stack().keys(keys)(data);
+  const x = d3.scaleBand().domain(YEARS).range([m.l, W - m.r]).padding(0.18);
+  const y = d3.scaleLinear().domain([0, d3.max(stack[stack.length - 1], d => d[1]) || 1]).nice().range([H - m.b, m.t]);
+  const color = sel ? () => GROUPS[sel.group].bar : k => SERIES.find(s => s.key === k).color;
+
+  el.innerHTML = '';
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`);
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).tickValues(YEARS.filter(y => y % 2 === 1)).tickSizeOuter(0));
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`)
+    .call(d3.axisLeft(y).ticks(4).tickFormat(d3.format('~s')));
+  svg.selectAll('g.layer').data(stack).join('g').attr('class', 'layer').attr('fill', d => color(d.key))
+    .selectAll('rect').data(d => d.map(v => ({ ...v, key: d.key }))).join('rect')
+    .attr('class', 'bar')
+    .attr('x', d => x(d.data.year)).attr('width', x.bandwidth())
+    .attr('y', d => y(d[1])).attr('height', d => Math.max(0, y(d[0]) - y(d[1])))
+    .attr('opacity', d => !state.year || state.year === d.data.year ? 1 : 0.3)
+    .on('mousemove', (ev, d) => {
+      const row = d.data;
+      const html = sel
+        ? `<b>${sel.name}, ${row.year}</b><br>${fmt(row.units)} new units`
+        : `<b>${row.year}</b><br>` + SERIES.map(s => `${s.label}: ${fmt(row[s.key])}`).join('<br>') +
+          `<br>Share near stations: ${pct((row.open + row.new + row.planned) / d3.sum(keys, k => row[k]) || 0)}`;
+      showTip(ev, html);
+    })
+    .on('mouseleave', hideTip)
+    .on('click', (ev, d) => { stopPlay(); setYear(state.year === d.data.year ? null : d.data.year); });
+
+  $('year-legend').innerHTML = sel
+    ? `<div class="leg-item"><span class="swatch sq" style="background:${GROUPS[sel.group].bar}"></span>New units in the ${sel.name} walk zone</div>`
+    : SERIES.map(s => `<div class="leg-item"><span class="swatch sq" style="background:${s.color}"></span>${s.label}</div>`).join('');
+  $('scope-label').textContent = sel ? sel.name + ' walk zone' : 'All of Seattle';
+}
+
+function drawRankChart() {
+  const el = $('rank-chart');
+  const metric = state.rankMetric;
+  const rows = [...state.stationStats.values()].sort((a, b) => b[metric] - a[metric]);
+  const bh = 13, W = 360, m = { t: 4, r: 44, b: 4, l: 150 };
+  const H = m.t + m.b + rows.length * bh;
+  const x = d3.scaleLinear().domain([0, d3.max(rows, d => d[metric]) || 1]).range([m.l, W - m.r]);
+  const y = d3.scaleBand().domain(rows.map(d => d.sid)).range([m.t, H - m.b]).padding(0.15);
+  el.innerHTML = '';
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`);
+  const g = svg.selectAll('g.r').data(rows).join('g').attr('class', 'r bar')
+    .attr('transform', d => `translate(0,${y(d.sid)})`)
+    .on('mouseenter', (ev, d) => { setHover(d.sid); showTip(ev, stationTip(d)); })
+    .on('mousemove', (ev, d) => showTip(ev, stationTip(d)))
+    .on('mouseleave', () => { setHover(null); hideTip(); })
+    .on('click', (ev, d) => selectStation(d.sid, true));
+  g.append('rect').attr('x', m.l).attr('height', y.bandwidth())
+    .attr('width', d => Math.max(1, x(d[metric]) - m.l))
+    .attr('fill', d => GROUPS[d.group].bar)
+    .attr('stroke', d => d.sid === state.selected ? '#d7301f' : 'none').attr('stroke-width', 1.5);
+  g.append('text').attr('class', 'bar-label').attr('x', m.l - 4).attr('y', y.bandwidth() / 2 + 3.5)
+    .attr('text-anchor', 'end').attr('font-weight', d => d.sid === state.selected ? 700 : 400)
+    .text(d => d.name.length > 26 ? d.name.slice(0, 25) + '…' : d.name);
+  g.append('text').attr('class', 'bar-label').attr('x', d => x(d[metric]) + 3).attr('y', y.bandwidth() / 2 + 3.5)
+    .attr('fill', '#5f6b7a').text(d => metric === 'perAcre' ? fmt1(d.perAcre) : fmt(d.units));
+}
+
+function stationTip(s) {
+  return `<b>${s.name}</b> (${s.group})<br>${fmt(s.units)} new units on ${fmt(Math.round(s.acres))} acres<br>` +
+    `${fmt1(s.perAcre)} units per acre, 2015 to 2025`;
+}
+function showTip(ev, html) { tip.html(html).style('display', 'block').style('left', (ev.clientX + 14) + 'px').style('top', (ev.clientY - 10) + 'px'); }
+function hideTip() { tip.style('display', 'none'); }
+
+// ---------- interaction ----------
+function setHover(sid) {
+  if (state.hoverArea != null) map.setFeatureState({ source: 'areas', id: state.hoverArea }, { hover: false });
+  state.hoverArea = sid;
+  if (sid != null) map.setFeatureState({ source: 'areas', id: sid }, { hover: true });
+}
+
+function selectStation(sid, fly) {
+  if (state.selected != null) map.setFeatureState({ source: 'areas', id: state.selected }, { selected: false });
+  state.selected = sid;
+  if (sid == null) {
+    $('selected').classList.add('hidden');
+  } else {
+    map.setFeatureState({ source: 'areas', id: sid }, { selected: true });
+    const s = state.stationStats.get(sid);
+    const topCat = Object.entries(s.cats).sort((a, b) => b[1] - a[1])[0];
+    const early = d3.sum([2015, 2016, 2017, 2018, 2019], y => s.byYear[y]);
+    const late = d3.sum([2021, 2022, 2023, 2024, 2025], y => s.byYear[y]);
+    $('sel-name').textContent = s.name;
+    $('sel-text').innerHTML =
+      `<b>${s.group}</b>. ${fmt(s.units)} new units from ${fmt(s.permits)} permits in this ${fmt(Math.round(s.acres))}-acre walk zone ` +
+      `(${fmt1(s.perAcre)} per acre). ` +
+      (topCat ? `Most units came from <b>${topCat[0].toLowerCase()}</b> projects (${pct(topCat[1] / s.units)}). ` : 'No new units were permitted here. ') +
+      `Units permitted 2015 to 2019: ${fmt(early)}; 2021 to 2025: ${fmt(late)}.`;
+    $('selected').classList.remove('hidden');
+    if (fly) {
+      if ($('tog-3d').checked) set3D(false);
+      const area = state.areas.features.find(a => a.properties.sid === sid);
+      map.fitBounds(turf.bbox(area), { padding: 80, maxZoom: 14.5, duration: 1200, pitch: map.getPitch(), bearing: map.getBearing() });
+    }
+  }
+  drawYearChart();
+  drawRankChart();
+}
+
+function wireEvents() {
+  const hoverPopup = new mapboxgl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
+
+  map.on('mousemove', 'areas-fill', e => {
+    if (!e.features.length) return;
+    map.getCanvas().style.cursor = 'pointer';
+    setHover(e.features[0].properties.sid);
+  });
+  map.on('mouseleave', 'areas-fill', () => { map.getCanvas().style.cursor = ''; setHover(null); });
+
+  map.on('mouseenter', 'permits', e => {
+    map.getCanvas().style.cursor = 'pointer';
+    const p = e.features[0].properties;
+    hoverPopup.setLngLat(e.features[0].geometry.coordinates)
+      .setHTML(`<b>${fmt(p.units)} unit${p.units > 1 ? 's' : ''}</b>, ${p.year}<br><span class="muted">${p.cat}</span>`).addTo(map);
+  });
+  map.on('mouseleave', 'permits', () => { map.getCanvas().style.cursor = ''; hoverPopup.remove(); });
+
+  map.on('click', e => {
+    const hits = map.queryRenderedFeatures(e.point, { layers: ['permits', 'stations', 'areas-fill'].filter(l => map.getLayer(l)) });
+    const permit = hits.find(h => h.layer.id === 'permits');
+    const stationHit = hits.find(h => h.layer.id === 'stations' || h.layer.id === 'areas-fill');
+    if (permit) {
+      hoverPopup.remove();
+      const p = permit.properties;
+      const link = p.permitnum ? `<br><a href="https://services.seattle.gov/portal/customize/LinkToRecord.aspx?altId=${p.permitnum}" target="_blank" rel="noopener">Permit ${p.permitnum}</a>` : '';
+      const where = p.sid >= 0 ? `In the ${p.near} walk zone` : `Outside station walk zones (${p.dist} mi to ${p.near})`;
+      new mapboxgl.Popup({ offset: 8 }).setLngLat(permit.geometry.coordinates)
+        .setHTML(`<h4>${p.addr || 'Address not listed'}</h4>${fmt(p.units)} new unit${p.units > 1 ? 's' : ''} &middot; issued ${p.year}<br>` +
+          `${p.cat} &middot; ${p.status}<br><span class="muted">${where}</span>${link}`).addTo(map);
+      return;
+    }
+    if (stationHit) selectStation(stationHit.properties.sid, false);
+  });
+
+  $('year-slider').addEventListener('input', e => { stopPlay(); const v = +e.target.value; setYear(v === 2014 ? null : v); });
+  $('play').addEventListener('click', () => state.playTimer ? stopPlay() : startPlay());
+  $('rank-metric').addEventListener('change', e => { state.rankMetric = e.target.value; drawRankChart(); });
+  $('clear-sel').addEventListener('click', () => selectStation(null));
+  $('tog-areas').addEventListener('change', e => {
+    const on = e.target.checked;
+    const threeD = $('tog-3d').checked;
+    map.setLayoutProperty('areas-fill', 'visibility', on && !threeD ? 'visible' : 'none');
+    map.setLayoutProperty('areas-line', 'visibility', on ? 'visible' : 'none');
+    map.setLayoutProperty('areas-3d', 'visibility', on && threeD ? 'visible' : 'none');
+  });
+  $('tog-permits').addEventListener('change', e => map.setLayoutProperty('permits', 'visibility', e.target.checked ? 'visible' : 'none'));
+  $('tog-3d').addEventListener('change', e => set3D(e.target.checked));
+  document.querySelectorAll('.step').forEach(b => b.addEventListener('click', () => goStep(+b.dataset.step)));
+}
+
+function set3D(on) {
+  $('tog-3d').checked = on;
+  const areasOn = $('tog-areas').checked;
+  map.setLayoutProperty('areas-3d', 'visibility', on && areasOn ? 'visible' : 'none');
+  map.setLayoutProperty('areas-fill', 'visibility', !on && areasOn ? 'visible' : 'none');
+  map.easeTo({ pitch: on ? 55 : 0, bearing: on ? -20 : 0, duration: 1000 });
+}
+
+function startPlay() {
+  $('play').classList.add('playing'); $('play').innerHTML = '&#10073;&#10073;';
+  let i = state.year ? YEARS.indexOf(state.year) : -1;
+  const tick = () => {
+    i += 1;
+    if (i >= YEARS.length) { stopPlay(); setYear(null); return; }
+    setYear(YEARS[i]);
+  };
+  tick();
+  state.playTimer = setInterval(tick, 1300);
+}
+function stopPlay() {
+  if (state.playTimer) clearInterval(state.playTimer);
+  state.playTimer = null;
+  $('play').classList.remove('playing'); $('play').innerHTML = '&#9654;';
+}
+
+// ---------- story ----------
+function byName(n) { return [...state.stationStats.values()].find(s => s.name === n); }
+function sumStations(names, f) { return d3.sum(names.map(byName).filter(Boolean), f); }
+function perAcreOf(names) {
+  const u = sumStations(names, s => s.units), a = sumStations(names, s => s.acres);
+  return a ? u / a : 0;
+}
+
+function storySteps() {
+  const t = totals();
+  const ranked = [...state.stationStats.values()].sort((a, b) => b.perAcre - a.perAcre);
+  const top = ranked[0];
+  const openStations = [...state.stationStats.values()].filter(s => GROUPS[s.group].chart === 'open');
+  const nearShare = t.near / t.units;
+  const landShare = t.acres / SEATTLE_LAND_ACRES;
+  const yearTotals = YEARS.map(y => ({ y, u: d3.sum(SERIES, s => t.bySeriesYear[y][s.key]) }));
+  const peak = yearTotals.reduce((a, b) => (b.u > a.u ? b : a));
+  const share = ys => {
+    const near = d3.sum(ys, y => t.bySeriesYear[y].open + t.bySeriesYear[y].new + t.bySeriesYear[y].planned);
+    const all = d3.sum(ys, y => d3.sum(SERIES, s => t.bySeriesYear[y][s.key]));
+    return all ? near / all : 0;
+  };
+  const early = share([2015, 2016, 2017, 2018, 2019]), late = share([2021, 2022, 2023, 2024, 2025]);
+
+  const north = ['U District', 'Roosevelt', 'Northgate'];
+  const nBefore = sumStations(north, s => d3.sum([2015, 2016, 2017, 2018, 2019, 2020], y => s.byYear[y])) / 6;
+  const nAfter = sumStations(north, s => d3.sum([2021, 2022, 2023, 2024, 2025], y => s.byYear[y])) / 5;
+
+  const south = ['Mount Baker', 'Columbia City', 'Othello', 'Rainier Beach'];
+  const southPA = perAcreOf(south);
+  const otherOpen = openStations.filter(s => !south.includes(s.name)).map(s => s.name);
+  const otherPA = perAcreOf(otherOpen);
+  const ratio = otherPA && southPA ? otherPA / southPA : 0;
+
+  const pine = byName('Pinehurst (NE 130th)'), judk = byName('Judkins Park');
+  const plannedUnits = d3.sum([...state.stationStats.values()].filter(s => s.group === 'Planned (ST3)'), s => s.units);
+
+  // how concentrated each housing type is near stations
+  const catShare = (cat, y0, y1) => {
+    const ps = state.permits.features.map(f => f.properties).filter(p => p.cat === cat && p.year >= y0 && p.year <= y1);
+    const all = d3.sum(ps, p => p.units);
+    return all ? d3.sum(ps.filter(p => p.sid >= 0), p => p.units) / all : 0;
+  };
+  const bigEarly = catShare('Large multifamily', 2015, 2019), bigLate = catShare('Large multifamily', 2021, 2025);
+  const midAll = catShare('Middle housing', 2015, 2025);
+  const zeroes = ['Stadium', 'SODO', 'University of Washington'].map(byName).filter(s => s && s.perAcre < 0.1).map(s => s.name);
+
+  return [
+    {
+      title: 'The bet on transit',
+      text: `Seattle's One Seattle Plan, adopted in December 2025, steers new homes toward centers near light rail and frequent transit. ` +
+        `Link now has ${openStations.length + 2} stations inside the city, including Judkins Park (opened March 2026) and Pinehurst (opened September 2026), ` +
+        `with more planned for Ballard and West Seattle. This map asks whether housing was already following the trains. ` +
+        `From 2015 to 2025, <b>${pct(nearShare)}</b> of the ${fmt(t.units)} new units Seattle permitted were within a half mile of a current or planned station, ` +
+        `even though those walk zones cover only about <b>${pct(landShare)}</b> of the city.`,
+      camera: { bounds: SEATTLE_BOUNDS }, threeD: false, year: null, select: null
+    },
+    {
+      title: 'Where the units went',
+      text: `Press play to step through each year. Circles are drawn at the same scale every year, so years can be compared directly ` +
+        `(a density heatmap rescales itself and would make quiet years look as busy as boom years). Permitting peaked in <b>${peak.y}</b> at ${fmt(peak.u)} units. ` +
+        `The share of new units near stations ${late < early ? 'fell' : 'rose'} from <b>${pct(early)}</b> in 2015 to 2019 to <b>${pct(late)}</b> in 2021 to 2025. ` +
+        `Large apartment buildings (purple) stay close to rail: ${pct(bigEarly)} of their units were near a station in the first period and ${pct(bigLate)} in the second. ` +
+        `Townhouses and other middle housing (orange) spread across the city, with only ${pct(midAll)} of their units near stations.`,
+      camera: { bounds: SEATTLE_BOUNDS }, threeD: false, year: null, select: null, play: true
+    },
+    {
+      title: 'Station by station',
+      text: `<b>${top.name}</b>${top.group === 'Planned (ST3)' ? ', a station that is still only planned,' : ''} has the most new housing per acre of any station area ` +
+        `(${fmt1(top.perAcre)} units per acre). On the north line, U District, Roosevelt and Northgate opened in October 2021. Their walk zones averaged ` +
+        `${fmt(Math.round(nBefore))} new units a year in 2015 to 2020 and ${fmt(Math.round(nAfter))} a year in 2021 to 2025` +
+        (nAfter < nBefore ? `, so most of the building came before the trains arrived, while permitting slowed citywide after 2021.` : `, so building picked up once trains arrived.`) +
+        (zeroes.length ? ` ${zeroes.join(', ').replace(/, ([^,]*)$/, ' and $1')} saw almost no new housing: their walk zones are mostly stadiums, industry and campus.` : '') +
+        ` The 3D view raises each zone by its units per acre.`,
+      camera: { center: [-122.318, 47.66], zoom: 11.8 }, threeD: true, year: null, select: null
+    },
+    {
+      title: 'Room to grow',
+      text: `The four Rainier Valley stations (Mount Baker, Columbia City, Othello and Rainier Beach) have been open since 2009. ` +
+        `Their walk zones averaged <b>${fmt1(southPA)}</b> new units per acre from 2015 to 2025, compared with <b>${fmt1(otherPA)}</b> for the city's other stations open by 2021` +
+        (ratio > 1.2 ? `, about ${fmt1(ratio)} times as much.` : '.') +
+        ` Years of train service alone did not bring the growth seen downtown and in the north, which is one reason the new plan expands zoning around these stations.`,
+      camera: { center: [-122.29, 47.553], zoom: 12.3 }, threeD: false, year: null, select: null
+    },
+    {
+      title: 'What comes next',
+      text: `The newest stations started from very different places: the Judkins Park walk zone received ${judk ? fmt(judk.units) : 'n/a'} units from 2015 to 2025, ` +
+        `while Pinehurst received only ${pine ? fmt(pine.units) : 'n/a'}. Planned ST3 station areas (hollow dots) already received ${fmt(plannedUnits)} units, ` +
+        `led by Denny and Midtown, so in some places growth is ahead of the trains. The supplementary map shows the One Seattle Plan's 2044 growth centers, ` +
+        `including the new Pinehurst-Haller Lake Urban Center, and the Phase 2 Centers and Corridors rezone area. Those zoning changes are the next test of whether housing follows the train.`,
+      camera: { center: [-122.335, 47.66], zoom: 11.1 }, threeD: false, year: null, select: null
+    }
+  ];
+}
+
+function goStep(i) {
+  state.step = i;
+  stopPlay();
+  const s = storySteps()[i];
+  document.querySelectorAll('.step').forEach(b => b.classList.toggle('active', +b.dataset.step === i));
+  $('story-title').textContent = s.title;
+  $('story-text').innerHTML = s.text;
+  if ($('tog-3d').checked !== s.threeD) set3D(s.threeD);
+  selectStation(s.select);
+  setYear(s.year);
+  if (s.camera.bounds) map.fitBounds(s.camera.bounds, { padding: 30, pitch: s.threeD ? 55 : 0, bearing: s.threeD ? -20 : 0, duration: 1400 });
+  else map.flyTo({ ...s.camera, pitch: s.threeD ? 55 : 0, bearing: s.threeD ? -20 : 0, duration: 1600 });
+  if (s.play) setTimeout(() => { if (state.step === i && !state.playTimer) startPlay(); }, 1600);
+  document.getElementById('inset').style.outline = i === 4 ? '3px solid #f2b705' : 'none';
+}
+
+function updateHeadline() {
+  const t = totals();
+  $('headline-stat').innerHTML = `<span class="big">${pct(t.near / t.units)}</span>`;
+  $('headline-text').innerHTML = `of the <b>${fmt(t.units)}</b> housing units permitted in Seattle from 2015 to 2025 were within a half mile of a ` +
+    `current or planned light rail station, on about <b>${pct(t.acres / SEATTLE_LAND_ACRES)}</b> of the city's land.`;
+}
+
+// ---------- start ----------
+async function init() {
+  try {
+    setLoading('Loading stations and permits from the City of Seattle…');
+    const [stations, rows, alignment, centers, rezone] = await Promise.all([
+      Promise.resolve(STATIONS),
+      loadPermits(),
+      getJSON(URLS.alignment).catch(() => null),
+      getJSON(URLS.centers).catch(() => null),
+      getJSON(URLS.rezone).catch(() => null)
+    ]);
+    state.stations = stations;
+    state.alignment = alignment;
+    state.centers = centers;
+    state.rezone = rezone;
+    setLoading(`Analyzing ${fmt(rows.length)} permits…`);
+    state.areas = buildStationAreas(stations);
+    state.permits = assignPermits(rows, stations);
+    computeStats();
+
+    await Promise.all([
+      new Promise(r => map.loaded() ? r() : map.on('load', r)),
+      new Promise(r => inset.loaded() ? r() : inset.on('load', r))
+    ]);
+    addLayers();
+    addInsetLayers();
+    buildLegend();
+    wireEvents();
+    updateHeadline();
+    drawRankChart();
+    goStep(0);
+    $('loading').style.display = 'none';
+  } catch (err) {
+    console.error(err);
+    setLoading('Could not load the data (' + err.message + '). Please refresh the page.');
+  }
+}
+init();
+
+  </script>
+</body>
+</html>
